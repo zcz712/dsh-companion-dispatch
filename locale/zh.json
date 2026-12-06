@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "同伴派发",
+    "description": "把子 agent 任务派发到本地网页收件箱，答复作为该子 agent 的最终结果；提供一次性 `consult` 与可续聊的 `consult_thread`。仅用于单机可信环境：页面无鉴权，本机进程可读取题面与对话，插件不发起外部网络请求。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

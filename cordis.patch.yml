@@ -1,0 +1,32 @@
+# Host half: the `companion` subagent provider plus its answer routes.
+- insert:
+    - id: companion-dispatch
+      name: dsh-companion-dispatch
+      config:
+        # Both keys are optional. A profile override replaces this whole object;
+        # missing keys fall back to the plugin's defaults.
+        answerTimeoutMs: 3600000
+        maxAnswerChars: 20000
+    # One more delegation tool over that provider. `dsh-tool-subagent` generates
+    # the model-facing schema, so the subagent runtime treats this backend like
+    # any other external delegation target.
+    - id: companion-dispatch-tool
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: companion
+        toolName: consult
+        maxDepth: provider-managed
+    # The continuable tool: a real `spawn` child whose model route is the
+    # synthetic `companion-thread` adapter, so each turn of its loop asks the
+    # page instead of a model. `send_message` reaches it because it is a local
+    # child with a durable Session. `maxDepth` is omitted deliberately: a local
+    # `spawn` child must follow the profile's delegation-depth setting, unlike
+    # the external `consult` backend above.
+    - id: companion-dispatch-thread
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: consult_thread
+        agentOptions:
+          provider: companion-thread
+          model: companion

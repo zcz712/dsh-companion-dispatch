@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Companion dispatch">
+  <rect x="4" y="10" width="38" height="28" rx="9" fill="#2f6bd8"/>
+  <path d="M14 38h10l-4 9z" fill="#2f6bd8"/>
+  <rect x="24" y="26" width="36" height="26" rx="8" fill="#0f1b2d" opacity="0.08"/>
+  <rect x="24" y="24" width="36" height="26" rx="8" fill="none" stroke="#2f6bd8" stroke-width="3"/>
+  <path d="M48 50h-8l3 8z" fill="none" stroke="#2f6bd8" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="34" cy="37" r="2.6" fill="#2f6bd8"/>
+  <circle cx="42" cy="37" r="2.6" fill="#2f6bd8"/>
+  <circle cx="50" cy="37" r="2.6" fill="#2f6bd8"/>
+</svg>

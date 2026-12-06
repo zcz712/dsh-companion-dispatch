@@ -1,0 +1,51 @@
+{
+  "name": "dsh-companion-dispatch",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "scripts": {
+    "test": "node test/pure.test.js && node test/host.test.js"
+  },
+  "description": "Delegates subagent work to a companion that answers through a local console page.",
+  "author": "zcz712",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zcz712/dsh-companion-dispatch.git"
+  },
+  "homepage": "https://github.com/zcz712/dsh-companion-dispatch#readme",
+  "bugs": {
+    "url": "https://github.com/zcz712/dsh-companion-dispatch/issues"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "plugin",
+    "subagent",
+    "human-in-the-loop"
+  ],
+  "license": "MIT",
+  "engines": {
+    "dsh": ">=0.2.2-rc.5 <0.3.0"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "ui.html",
+    "ui.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "test",
+    "docs"
+  ],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" }
+  }
+}

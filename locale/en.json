@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Companion dispatch",
+    "description": "Delegates subagent tasks to a local web inbox and returns the answer as that subagent's result; offers one-shot `consult` and continuable `consult_thread`. For a trusted single-user machine only: the page has no authentication, local processes can read prompts and transcripts, and the plugin makes no outbound network requests.",
+    "detail": "docs/DETAIL.md"
+  }
+}
