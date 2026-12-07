@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { __test } from '../index.js'
 
 const {
@@ -70,17 +71,22 @@ test('isAuxiliaryRequest separates title/compaction calls from the conversation 
 })
 
 test('resolvePluginConfig applies defaults, bounds, and numeric strings', () => {
-  assert.deepEqual(resolvePluginConfig(undefined), { answerTimeoutMs: 3600000, maxAnswerChars: 20000 })
-  assert.deepEqual(resolvePluginConfig({}), { answerTimeoutMs: 3600000, maxAnswerChars: 20000 })
+  assert.deepEqual(resolvePluginConfig(undefined), { answerTimeoutMs: 3600000, maxAnswerChars: 20000, cacheImportRoots: [] })
+  assert.deepEqual(resolvePluginConfig({}), { answerTimeoutMs: 3600000, maxAnswerChars: 20000, cacheImportRoots: [] })
   assert.deepEqual(
     resolvePluginConfig({ answerTimeoutMs: 600000, maxAnswerChars: 8000 }),
-    { answerTimeoutMs: 600000, maxAnswerChars: 8000 },
+    { answerTimeoutMs: 600000, maxAnswerChars: 8000, cacheImportRoots: [] },
   )
   assert.equal(resolvePluginConfig({ answerTimeoutMs: '600000' }).answerTimeoutMs, 600000)
   assert.equal(resolvePluginConfig({ answerTimeoutMs: true }).answerTimeoutMs, 3600000)
   assert.equal(resolvePluginConfig({ answerTimeoutMs: -1, maxAnswerChars: 0 }).answerTimeoutMs, 3600000)
   assert.equal(resolvePluginConfig({ answerTimeoutMs: 999999999999 }).answerTimeoutMs, 24 * 60 * 60 * 1000)
   assert.equal(resolvePluginConfig({ maxAnswerChars: 999999999 }).maxAnswerChars, 200000)
+  const root = join(process.cwd(), 'cache-root')
+  assert.deepEqual(
+    resolvePluginConfig({ cacheImportRoots: [root, root, '', 42] }).cacheImportRoots,
+    [root],
+  )
 })
 
 test('createTurn withdraws the pending turn when its signal aborts', async () => {

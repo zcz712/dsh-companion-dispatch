@@ -3,10 +3,13 @@
     - id: companion-dispatch
       name: dsh-companion-dispatch
       config:
-        # Both keys are optional. A profile override replaces this whole object;
+        # All keys are optional. A profile override replaces this whole object;
         # missing keys fall back to the plugin's defaults.
         answerTimeoutMs: 3600000
         maxAnswerChars: 20000
+        # Extra old outbox roots to import once at startup, in addition to the
+        # Host cwd / workingDirectory.defaultDirectory and each task's cwd.
+        cacheImportRoots: []
     # One more delegation tool over that provider. `dsh-tool-subagent` generates
     # the model-facing schema, so the subagent runtime treats this backend like
     # any other external delegation target.

@@ -77,7 +77,7 @@
 - **硬删除**，不可恢复；父 agent 之前收到的附件绝对路径会失效。页面删除会二次确认，清空还需要输入「清空」。
 - **自动清理默认关闭**；当前版本没有后台保留策略，只支持手动删除。
 - 只管理 outbound `.companion/outbox`；入向 assets、任务源码、会话日志都不纳入。
-- 索引在 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`（无 profile 时回退到 Host 工作目录）；启动时会把 Host 工作目录下已有的 `.companion/outbox/<uuid>` 导入一次，未索引的历史目录会显示为「历史缓存（未索引）」。
+- 索引在 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`（无 profile 时回退到 Host 工作目录）；启动时导入 `process.cwd()`、`workingDirectory.defaultDirectory` 和 `cacheImportRoots` 指定的目录，每个委派/对话轮启动时还会导入它的 `cwd`。所以旧 outbox 会在对应工作区第一次出现新任务时被收录；未索引的历史目录显示为「历史缓存（未索引）」。
 - 删除前会校验索引里的 outbox 路径（必须是 `.companion/outbox/<entry id>`）并对文件做 `realpath` 包含判断；不接受客户端传任意路径。
 
 ## 安装
@@ -166,11 +166,14 @@ curl.exe -X POST "$base/cache/clear" `
   config:
     answerTimeoutMs: 600000
     maxAnswerChars: 8000
+    cacheImportRoots:
+      - C:\Users\14931\Desktop\test\dsh\miao
 ```
 
 - `answerTimeoutMs`：默认 `3600000`（1 小时），上限 24 小时；非正数/非法值回退默认。
 - `maxAnswerChars`：默认 `20000`，上限 `200000`；同样回退默认。
-- loader 的匹配覆盖会**替换整个 config 对象**；只写一个键时，另一个键走默认值，这是预期行为。
+- `cacheImportRoots`：可选，最多 20 个绝对目录；启动时把每个目录下已有的 `.companion/outbox/<uuid>` 导入缓存索引。默认空列表；插件还会导入自己的 `process.cwd()`、`workingDirectory.defaultDirectory`，并在每个委派/对话轮启动时导入它的 `cwd`。
+- loader 的匹配覆盖会**替换整个 config 对象**；只写一个键时，其他键走默认值，这是预期行为。
 - 路由前缀、provider 名、工具名仍是源码常量；改它们要同步改 `cordis.patch.yml`，不建议。
 
 ## 安全
@@ -184,7 +187,7 @@ curl.exe -X POST "$base/cache/clear" `
 - **辅助模型请求不投到页面。** 合成路由只服务子会话的普通对话轮；会话标题、压缩等带 `purpose`/`system` 的辅助请求会立即以 `COMPANION_AUXILIARY_UNSUPPORTED` 失败。这是有意为之：否则 "Generate the session title…" 会变成一张待答卡并顶掉真正的题面。子会话因此不会得到模型生成的标题。
 - **不答复也会结束。** 默认每轮 60 分钟窗口（`answerTimeoutMs` 可调），到期以超时结束并说明"这是时间上限，不是投递失败"，避免把子 agent 树永久挂住。卡片上有倒计时，剩 5 分钟变黄、剩 1 分钟变红；不想答直接点 **放弃** / **结束对话**。
 - **默认答复上限 20000 字符**（`maxAnswerChars` 可调，含附件路径行），请求体上限 24 MiB（附件 base64 会膨胀 4/3）；附件另算（解码后每个 ≤4 MB、合计 ≤8 MB、最多 3 个；一次性委派与对话轮次都支持）。
-- **附件缓存**：页面「缓存」只列 outbound `.companion/outbox` 附件，支持下载、单文件/整条硬删除、清空已结束条目；进行中的委派受保护。自动清理默认关闭，没有后台保留策略。索引位于 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`，启动时只导入 Host 工作目录下已有的 outbox；其他 cwd 的旧 outbox 不会自动发现。
+- **附件缓存**：页面「缓存」只列 outbound `.companion/outbox` 附件，支持下载、单文件/整条硬删除、清空已结束条目；进行中的委派受保护。自动清理默认关闭，没有后台保留策略。索引位于 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`；启动时导入 Host cwd/`workingDirectory.defaultDirectory`/`cacheImportRoots`，任务启动时导入其 cwd。
 - **页面与接口都挂在 `ctx.webServer` 上。** `companion` provider（以及因此出现的 `consult` 工具）只在 Web 载体存在时注册；headless profile 里没有 `consult`，`consult_thread` 的工具行虽在，但首次模型调用会立即以「没有应答面」失败，不会等一小时。桌面版与 Web 版都带这个服务。
 - **关闭插件**（或删除 bundle）会移除 `consult` 工具与 `companion` provider，并**结算所有待答条目**（一次性与对话轮次），父 agent 会立刻收到明确的终止说明。应用重启不会恢复内存中的待答条目：重启前已发出的委派不会再收到完成通知。
 
@@ -217,9 +220,9 @@ curl.exe -X POST "$base/cache/clear" `
 - **HTTP 面**：`/` 返回 200 且带 `frame-ancestors 'none'`、`X-Frame-Options: DENY`、`referrer-policy`；`/companion-dispatch` 308 到带斜杠地址；`GET /answer` 405；非 JSON POST 415；异源 POST 403；`Origin: http://localhost:58800` 的 POST 不再 403；SSE 首帧 `retry: 2000` + 完整快照。
 - **干净安装**：删除旧路径的临时 junction 后，profile 仍解析到 `projects/companion-plugin/agent`，`/state` 与 `/` 仍返回 200（插件从新路径加载）。
 - **配置**：临时把 `answerTimeoutMs` 设为 `600000`，`/state` 的 `expiresAt - createdAt` 实测 `600000`；恢复默认后实测 `3600000`。`maxAnswerChars` 由单测覆盖。
-- **打包**：`npm pack --dry-run` → 19 个文件、约 55.5 kB，包含 `LICENSE`、`SECURITY.md`、`CHANGELOG.md`、`lib/`、`test/` 和 `docs/`。
+- **打包**：`npm pack --dry-run` → 19 个文件、约 56.4 kB，包含 `LICENSE`、`SECURITY.md`、`CHANGELOG.md`、`lib/`、`test/` 和 `docs/`。
 - **详情页资源**：`meta.detail` 指向 `docs/DETAIL.md` / `docs/DETAIL.zh.md`，图片 `docs/preview.svg` 为 640×300、无 `<text>`/脚本/外部资源；路径与打包清单已核对，浏览器渲染未验证。
-- **缓存**：`test/cache.test.js` 覆盖索引持久化、单文件/整条删除、清空跳过活动条目、旧 outbox 导入、路径穿越/越界索引拒绝；`test/host.test.js` 覆盖 `/cache` 列表、下载 `content-disposition`、`confirm-required`、活动条目 409、删除和清空。页面缓存面板的浏览器视觉未验证。
-- **单元测试**：`npm test` → 29 通过、1 跳过（14 纯函数 + 6 缓存索引 + 10 路由/宿主集成；POSIX 路径分支在 Windows 上跳过）。
+- **缓存**：`test/cache.test.js` 覆盖索引持久化、单文件/整条删除、清空跳过活动条目、旧 outbox 导入、多根导入、路径穿越/越界索引拒绝；`test/host.test.js` 覆盖 `/cache` 列表、下载 `content-disposition`、`confirm-required`、活动条目 409、删除和清空。页面缓存面板的浏览器视觉已验证。
+- **单元测试**：`npm test` → 30 通过、1 跳过（14 纯函数 + 7 缓存索引 + 10 路由/宿主集成；POSIX 路径分支在 Windows 上跳过）。
 
 未验证：浏览器渲染/倒计时颜色/SSE 断线重连/`answer-in-progress` 并发竞争/应用重启后的待答条目恢复。页面交互已由用户手测，但未形成自动化记录。

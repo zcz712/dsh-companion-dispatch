@@ -8,7 +8,8 @@
   - hard-delete one file, one entry, or all ended entries;
   - active delegations are protected from deletion;
   - clear-all requires typing `清空` in the page and a `clear-all` confirmation in the API.
-- Add a per-profile cache index at `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`; legacy outboxes under the Host working directory are imported once.
+- Add a per-profile cache index at `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`; import old outboxes from `process.cwd()`, `workingDirectory.defaultDirectory`, `cacheImportRoots`, and each delegation's cwd.
+- Add `cacheImportRoots` config (up to 20 absolute directories) for old outboxes outside the default roots.
 - Automatic cleanup remains off; this release is manual-only.
 - `answerTimeoutMs` / `maxAnswerChars` remain configurable via the loader row.
 - Add `lib/cache.js`, cache unit tests and HTTP integration tests.

@@ -134,6 +134,28 @@ test('imports known legacy outboxes once', async () => {
   }
 })
 
+test('imports every configured root', async () => {
+  const f = await fixture('44444444-4444-4444-8444-444444444444')
+  const otherRoot = join(f.base, 'other-root')
+  const otherId = '55555555-5555-4555-8555-555555555555'
+  try {
+    await writeFile(join(f.outbox, '1-a.txt'), 'a')
+    const otherOutbox = join(otherRoot, '.companion', 'outbox', otherId)
+    await mkdir(otherOutbox, { recursive: true })
+    await writeFile(join(otherOutbox, '1-b.txt'), 'b')
+    const store = new CacheStore({ file: f.index, logger, roots: [f.root, otherRoot] })
+    await store.ready
+    const listed = await store.list()
+    assert.equal(listed.entries.length, 2)
+    assert.deepEqual(
+      listed.entries.map(entry => entry.files[0].name).sort(),
+      ['1-a.txt', '1-b.txt'],
+    )
+  } finally {
+    await rm(f.base, { recursive: true, force: true })
+  }
+})
+
 test('refuses traversal and out-of-namespace index rows', async () => {
   const f = await fixture()
   try {

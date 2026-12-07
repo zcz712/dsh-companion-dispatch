@@ -59,9 +59,15 @@ function resolvePluginConfig (raw) {
   const source = raw !== null && typeof raw === 'object' ? raw : {}
   const timeout = positiveInteger(source.answerTimeoutMs)
   const chars = positiveInteger(source.maxAnswerChars)
+  const roots = Array.isArray(source.cacheImportRoots)
+    ? [...new Set(source.cacheImportRoots
+        .filter(value => typeof value === 'string' && value.trim().length > 0)
+        .map(value => resolve(value)))].slice(0, 20)
+    : []
   return {
     answerTimeoutMs: timeout === undefined ? DEFAULT_ANSWER_TIMEOUT_MS : Math.min(timeout, MAX_ANSWER_TIMEOUT_MS),
     maxAnswerChars: chars === undefined ? DEFAULT_MAX_ANSWER_CHARS : Math.min(chars, MAX_ANSWER_CHARS_LIMIT),
+    cacheImportRoots: roots,
   }
 }
 
@@ -365,6 +371,11 @@ function createTurn (ctx, state, thread, prompt, signal) {
   thread.awaiting = entry.id
   thread.transcript.push({ role: 'lead', text: prompt, at: entry.createdAt, assets })
   state.pending.set(entry.id, entry)
+  if (typeof thread.cwd === 'string' && state.cache !== undefined) {
+    void state.cache.importRoot(thread.cwd).catch(error => {
+      ctx.logger.warn(`companion cache: import ${thread.cwd} failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
   entry.timer = setTimeout(() => {
     ctx.logger.info(`companion turn ${entry.id} timed out`)
     finishTurn(state, thread, entry, {
@@ -885,6 +896,11 @@ function startRun (ctx, state, request) {
     resolve: promise.resolve,
   }
   state.pending.set(id, entry)
+  if (typeof entry.cwd === 'string' && state.cache !== undefined) {
+    void state.cache.importRoot(entry.cwd).catch(error => {
+      ctx.logger.warn(`companion cache: import ${entry.cwd} failed: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  }
   entry.timer = setTimeout(() => {
     ctx.logger.info(`companion delegation ${id} settled unanswered after ${state.answerTimeoutMs} ms`)
     settle(state, entry, {
@@ -1444,13 +1460,23 @@ function createRoute (ctx, state, hub) {
  */
 export function apply (ctx, config) {
   const options = resolvePluginConfig(config)
+  const cacheRoots = new Set([process.cwd()])
+  for (const root of options.cacheImportRoots) cacheRoots.add(root)
+  try {
+    const workingDirectory = ctx.get('workingDirectory')
+    if (workingDirectory !== undefined && typeof workingDirectory.defaultDirectory === 'string') {
+      cacheRoots.add(workingDirectory.defaultDirectory)
+    }
+  } catch {
+    // The service is optional; the task cwd is imported when a delegation starts.
+  }
   const state = {
     pending: new Map(),
     threads: new Map(),
     announce: undefined,
     answerTimeoutMs: options.answerTimeoutMs,
     maxAnswerChars: options.maxAnswerChars,
-    cache: new CacheStore({ file: cacheIndexFile(), logger: ctx.logger, root: process.cwd() }),
+    cache: new CacheStore({ file: cacheIndexFile(), logger: ctx.logger, roots: [...cacheRoots] }),
   }
   // The synthetic route is what makes a continuable `spawn` child answerable:
   // without it, a local child's turns would go to a real model instead. It is
