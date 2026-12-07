@@ -1,10 +1,10 @@
 {
   "name": "dsh-companion-dispatch",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": false,
   "type": "module",
   "scripts": {
-    "test": "node test/pure.test.js && node test/host.test.js"
+    "test": "node test/pure.test.js && node test/cache.test.js && node test/host.test.js"
   },
   "description": "Delegates subagent work to a companion that answers through a local console page.",
   "author": "zcz712",
@@ -34,6 +34,7 @@
   },
   "files": [
     "index.js",
+    "lib",
     "ui.html",
     "ui.js",
     "cordis.patch.yml",
@@ -42,6 +43,7 @@
     "README.md",
     "LICENSE",
     "SECURITY.md",
+    "CHANGELOG.md",
     "test",
     "docs"
   ],

@@ -13,7 +13,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative, resolve } from 'node:path'
+import { extname, isAbsolute, join, resolve } from 'node:path'
+import { CacheStore, inside } from './lib/cache.js'
 
 /** Loader entry name for this Host plugin. */
 export const name = 'companion-dispatch'
@@ -69,6 +70,17 @@ function positiveInteger (value) {
   if (typeof value !== 'number' && typeof value !== 'string') return undefined
   const number = typeof value === 'number' ? value : Number(value)
   return Number.isSafeInteger(number) && number > 0 ? number : undefined
+}
+
+/**
+ * Where the attachment cache index lives. It is per profile so two profiles do
+ * not share deletion authority; the fallback is the Host's working directory.
+ */
+function cacheIndexFile () {
+  const base = typeof process.env.DSH_PROFILE_DIR === 'string' && process.env.DSH_PROFILE_DIR.length > 0
+    ? process.env.DSH_PROFILE_DIR
+    : process.cwd()
+  return resolve(base, 'companion-dispatch', 'cache.json')
 }
 
 /**
@@ -608,13 +620,6 @@ function referencedAssets (prompt) {
   return assets
 }
 
-/** Whether one resolved path sits strictly inside a directory. */
-function inside (root, target) {
-  const base = resolve(root)
-  const relation = relative(base, target)
-  return relation.length > 0 && !relation.startsWith('..') && !isAbsolute(relation)
-}
-
 /**
  * Validate one inbound asset read.
  * A read is allowed only while a pending task names the file's parent tree as
@@ -669,6 +674,27 @@ async function cleanupFiles (files, directory) {
     } catch {
       // A non-empty or already removed directory needs no cleanup.
     }
+  }
+}
+
+/** Index one successful answer's files for the cache page. */
+async function recordCache (ctx, state, entry, written) {
+  if (state.cache === undefined || written === undefined || written.paths.length === 0) return
+  try {
+    await state.cache.record(entry, written)
+  } catch (error) {
+    ctx.logger.warn(`companion cache: failed to index ${entry.id}: ${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
+/** Drop an index entry after this attempt's files were cleaned up. */
+async function discardCache (state, entry) {
+  if (state.cache === undefined) return
+  try {
+    await state.cache.remove(entry.id)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'cache-entry-missing') return
+    // A stale index row is better than failing an answer.
   }
 }
 
@@ -930,6 +956,7 @@ async function answerPending (ctx, state, id, text, attachments) {
     // are written. Report that explicitly instead of claiming a delivery.
     if (entry.done || state.pending.get(id) !== entry) {
       await cleanupFiles(written.paths, written.directory)
+      await discardCache(state, entry)
       return { ok: false, status: 409, error: 'settled-already' }
     }
     const saved = written.paths
@@ -941,6 +968,7 @@ async function answerPending (ctx, state, id, text, attachments) {
       : `${value.length === 0 ? '' : `${value}\n\n`}附件：\n${saved.map(path => `- ${path}`).join('\n')}`
     if (described.length > state.maxAnswerChars) {
       await cleanupFiles(saved, written.directory)
+      await discardCache(state, entry)
       return { ok: false, error: 'answer-too-long' }
     }
     if (saved.length > 0) ctx.logger.info(`companion ${entry.kind} ${id} returned ${saved.length} attachment(s)`)
@@ -948,12 +976,15 @@ async function answerPending (ctx, state, id, text, attachments) {
       const thread = state.threads.get(entry.threadId)
       if (thread === undefined) {
         await cleanupFiles(saved, written.directory)
+        await discardCache(state, entry)
         return { ok: false, error: 'unknown-thread' }
       }
       finishTurn(state, thread, entry, { kind: 'answer', text: described })
+      await recordCache(ctx, state, entry, written)
       return { ok: true, id: entry.id, threadId: thread.id }
     }
     settle(state, entry, { output: [{ type: 'text', text: described }], stopReason: 'completed' })
+    await recordCache(ctx, state, entry, written)
     return { ok: true, id: entry.id, parentSessionId: entry.parentSessionId }
   } finally {
     entry.answering = false
@@ -1235,6 +1266,102 @@ function createRoute (ctx, state, hub) {
         return
       }
 
+      if (path === '/cache') {
+        if (method !== 'GET' && method !== 'HEAD') {
+          sendJson(response, 405, { ok: false, error: 'method-not-allowed' })
+          return
+        }
+        if (state.cache === undefined) {
+          sendJson(response, 503, { ok: false, error: 'cache-unavailable' })
+          return
+        }
+        const data = await state.cache.list()
+        const active = new Set(state.pending.keys())
+        sendJson(response, 200, {
+          ok: true,
+          entries: data.entries.map(entry => ({ ...entry, active: active.has(entry.id) })),
+          totalBytes: data.totalBytes,
+        })
+        return
+      }
+
+      if (path === '/cache/file') {
+        if (method !== 'GET' && method !== 'HEAD') {
+          sendJson(response, 405, { ok: false, error: 'method-not-allowed' })
+          return
+        }
+        if (state.cache === undefined) {
+          sendJson(response, 503, { ok: false, error: 'cache-unavailable' })
+          return
+        }
+        let found
+        try {
+          found = await state.cache.read(url.searchParams.get('id') ?? '', url.searchParams.get('file') ?? '')
+        } catch (error) {
+          const code = error instanceof Error ? error.message : 'cache-file-missing'
+          sendJson(response, code === 'cache-file-too-large' ? 413 : 404, { ok: false, error: code })
+          return
+        }
+        const asciiName = found.name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+        const headers = {
+          'content-type': found.mediaType,
+          'content-length': found.size,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(found.name)}`,
+        }
+        response.writeHead(200, headers)
+        if (method === 'HEAD') {
+          response.end()
+          return
+        }
+        response.end(await readFile(found.path))
+        return
+      }
+
+      if (path === '/cache/delete' || path === '/cache/clear') {
+        if (method !== 'POST') {
+          sendJson(response, 405, { ok: false, error: 'method-not-allowed' })
+          return
+        }
+        if (state.cache === undefined) {
+          sendJson(response, 503, { ok: false, error: 'cache-unavailable' })
+          return
+        }
+        const body = await readGuardedJson(ctx, request, response)
+        if (body === undefined) return
+        if (path === '/cache/clear') {
+          if (body.confirm !== 'clear-all') {
+            sendJson(response, 400, { ok: false, error: 'confirm-required' })
+            return
+          }
+          const result = await state.cache.clear(new Set(state.pending.keys()))
+          ctx.logger.info(`companion cache cleared ${result.removed} entries (${result.freedBytes} bytes)`)
+          sendJson(response, 200, { ok: true, ...result })
+          return
+        }
+        if (body.confirm !== 'delete') {
+          sendJson(response, 400, { ok: false, error: 'confirm-required' })
+          return
+        }
+        const id = typeof body.id === 'string' ? body.id : ''
+        const file = typeof body.file === 'string' && body.file.length > 0 ? body.file : undefined
+        if (state.pending.has(id)) {
+          sendJson(response, 409, { ok: false, error: 'cache-entry-active' })
+          return
+        }
+        try {
+          const result = await state.cache.remove(id, file)
+          ctx.logger.info(`companion cache removed ${file ?? id} (${result.freedBytes} bytes)`)
+          sendJson(response, 200, { ok: true, ...result })
+        } catch (error) {
+          const code = error instanceof Error ? error.message : 'cache-delete-failed'
+          const status = code === 'cache-entry-missing' || code === 'cache-file-missing' ? 404 : 400
+          sendJson(response, status, { ok: false, error: code })
+        }
+        return
+      }
+
       if (path === '/thread') {
         if (method !== 'GET' && method !== 'HEAD') {
           sendJson(response, 405, { ok: false, error: 'method-not-allowed' })
@@ -1323,6 +1450,7 @@ export function apply (ctx, config) {
     announce: undefined,
     answerTimeoutMs: options.answerTimeoutMs,
     maxAnswerChars: options.maxAnswerChars,
+    cache: new CacheStore({ file: cacheIndexFile(), logger: ctx.logger, root: process.cwd() }),
   }
   // The synthetic route is what makes a continuable `spawn` child answerable:
   // without it, a local child's turns would go to a real model instead. It is

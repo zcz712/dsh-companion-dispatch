@@ -11,7 +11,7 @@
   var BASE = '/companion-dispatch'
   var DRAFTS_KEY = 'companion-dispatch.drafts.v1'
   /** Bumped whenever this file changes, so a stale tab is obvious at a glance. */
-  var BUILD = '1206a'
+  var BUILD = '1207a'
   var POLL_MS = 1500
   var STALL_MS = 30000
   var HEARTBEAT_CHECK_MS = 5000
@@ -37,6 +37,13 @@
     'asset-not-available': '文件不存在或不在可读范围内',
     'asset-too-large': '文件超过 8 MB',
     'method-not-allowed': '请求方法不被允许',
+    'cache-unavailable': '缓存索引不可用',
+    'cache-entry-active': '这条委派还在进行，暂不能删除',
+    'cache-entry-missing': '缓存条目不存在，可能已被删除',
+    'cache-file-missing': '附件不存在，可能已被删除',
+    'cache-file-too-large': '附件超过 8 MB',
+    'cache-path-invalid': '缓存路径校验失败，已拒绝',
+    'confirm-required': '需要确认后才能删除',
   }
 
   function errorText (code) {
@@ -50,6 +57,13 @@
     conn: document.getElementById('conn'),
     connText: document.getElementById('connText'),
     build: document.getElementById('build'),
+    cacheToggle: document.getElementById('cacheToggle'),
+    cachePanel: document.getElementById('cachePanel'),
+    cacheList: document.getElementById('cacheList'),
+    cacheTotal: document.getElementById('cacheTotal'),
+    cacheRefresh: document.getElementById('cacheRefresh'),
+    cacheClear: document.getElementById('cacheClear'),
+    cacheClose: document.getElementById('cacheClose'),
   }
 
   var items = []
@@ -65,6 +79,9 @@
   }
   var attachments = Object.create(null)
   var busy = Object.create(null)
+  var cacheData = { entries: [], totalBytes: 0 }
+  var cacheLoading = false
+  var cacheError = ''
   var signature = ''
   var connState = ''
   var forceRender = true
@@ -573,6 +590,175 @@
       .catch(function () { /* the stream will catch up */ })
   }
 
+  function cacheDownloadUrl (id, file) {
+    return BASE + '/cache/file?id=' + encodeURIComponent(id) + '&file=' + encodeURIComponent(file)
+  }
+
+  function cacheKind (kind) {
+    if (kind === 'turn') return '对话轮'
+    if (kind === 'imported') return '历史'
+    return '一次性'
+  }
+
+  function loadCache () {
+    if (els.cacheList === null) return
+    cacheLoading = true
+    cacheError = ''
+    renderCache()
+    window.fetch(BASE + '/cache', { cache: 'no-store', headers: { accept: 'application/json' } })
+      .then(function (response) {
+        return response.json().then(function (body) { return { ok: response.ok, body: body } })
+      })
+      .then(function (result) {
+        if (result.ok !== true || result.body.ok !== true) throw new Error(result.body.error || 'cache-unavailable')
+        cacheData = {
+          entries: Array.isArray(result.body.entries) ? result.body.entries : [],
+          totalBytes: Number(result.body.totalBytes) || 0,
+        }
+      })
+      .catch(function (failure) {
+        cacheError = errorText(failure.message)
+        cacheData = { entries: [], totalBytes: 0 }
+      })
+      .then(function () {
+        cacheLoading = false
+        renderCache()
+      })
+  }
+
+  function renderCache () {
+    if (els.cacheList === null) return
+    els.cacheList.textContent = ''
+    els.cacheTotal.textContent = cacheLoading
+      ? '读取中…'
+      : cacheData.entries.length + ' 条 · ' + formatBytes(cacheData.totalBytes)
+    if (cacheLoading) {
+      var loading = document.createElement('div')
+      loading.className = 'cache-empty'
+      loading.textContent = '读取中…'
+      els.cacheList.appendChild(loading)
+      return
+    }
+    if (cacheError.length > 0) {
+      var failed = document.createElement('div')
+      failed.className = 'cache-error'
+      failed.textContent = '读取失败：' + cacheError
+      els.cacheList.appendChild(failed)
+      els.cacheClear.disabled = true
+      return
+    }
+    if (cacheData.entries.length === 0) {
+      var empty = document.createElement('div')
+      empty.className = 'cache-empty'
+      empty.textContent = '没有缓存附件。'
+      els.cacheList.appendChild(empty)
+      els.cacheClear.disabled = true
+      return
+    }
+
+    cacheData.entries.forEach(function (entry) {
+      var card = document.createElement('div')
+      card.className = 'cache-entry'
+
+      var head = document.createElement('div')
+      head.className = 'cache-entry-head'
+      var label = document.createElement('span')
+      label.className = 'cache-label'
+      label.textContent = entry.label || entry.id
+      head.appendChild(label)
+      var meta = document.createElement('span')
+      meta.className = 'cache-meta'
+      meta.textContent = cacheKind(entry.kind) + ' · ' + ageText(entry.settledAt || entry.createdAt)
+        + ' · ' + formatBytes(entry.bytes)
+      head.appendChild(meta)
+      if (entry.active) {
+        var badge = document.createElement('span')
+        badge.className = 'cache-badge'
+        badge.textContent = '进行中'
+        head.appendChild(badge)
+      }
+      var actions = document.createElement('span')
+      actions.className = 'cache-entry-actions'
+      var removeEntry = document.createElement('button')
+      removeEntry.type = 'button'
+      removeEntry.className = 'ghost small cache-delete'
+      removeEntry.textContent = '删除整条'
+      removeEntry.disabled = entry.active === true
+      removeEntry.title = entry.active ? '进行中的委派不能删除缓存' : '硬删除这条记录的全部附件'
+      removeEntry.addEventListener('click', function () { deleteCache(entry.id) })
+      actions.appendChild(removeEntry)
+      head.appendChild(actions)
+      card.appendChild(head)
+
+      var files = Array.isArray(entry.files) ? entry.files : []
+      files.forEach(function (file) {
+        var row = document.createElement('div')
+        row.className = 'cache-file'
+        var name = document.createElement('span')
+        name.className = 'cache-name'
+        name.textContent = file.name
+        name.title = file.name
+        row.appendChild(name)
+        var size = document.createElement('span')
+        size.className = 'cache-size'
+        size.textContent = formatBytes(file.size)
+        row.appendChild(size)
+        var download = document.createElement('a')
+        download.className = 'cache-download'
+        download.href = cacheDownloadUrl(entry.id, file.name)
+        download.download = file.name
+        download.textContent = '下载'
+        row.appendChild(download)
+        var removeFile = document.createElement('button')
+        removeFile.type = 'button'
+        removeFile.className = 'ghost small cache-delete'
+        removeFile.textContent = '删除'
+        removeFile.disabled = entry.active === true
+        removeFile.addEventListener('click', function () { deleteCache(entry.id, file.name) })
+        row.appendChild(removeFile)
+        card.appendChild(row)
+      })
+      els.cacheList.appendChild(card)
+    })
+    els.cacheClear.disabled = cacheData.entries.every(function (entry) { return entry.active === true })
+  }
+
+  function deleteCache (id, file) {
+    if (busy[id] === true) return
+    var what = file === undefined ? '这条缓存的全部附件' : file
+    var confirmed = window.confirm(
+      '硬删除 ' + what + '？\n\n删除后无法恢复，父 agent 已收到的附件路径会失效。'
+    )
+    if (confirmed === false) return
+    busy[id] = true
+    var payload = { id: id, confirm: 'delete' }
+    if (file !== undefined) payload.file = file
+    postJson('/cache/delete', payload)
+      .then(function () { return loadCache() })
+      .catch(function (failure) { window.alert('删除失败：' + errorText(failure.message)) })
+      .then(function () { busy[id] = false })
+  }
+
+  function clearCache () {
+    var answer = window.prompt(
+      '将硬删除所有已结束会话的附件，无法恢复；父 agent 已收到的附件路径会失效。\n进行中的委派会跳过。\n\n输入「清空」确认：'
+    )
+    if (answer !== '清空') return
+    postJson('/cache/clear', { confirm: 'clear-all' })
+      .then(function (result) {
+        window.alert('已删除 ' + (result.removed || 0) + ' 条，跳过 ' + (result.skipped || 0)
+          + ' 条进行中，释放 ' + formatBytes(result.freedBytes || 0) + '。')
+        return loadCache()
+      })
+      .catch(function (failure) { window.alert('清空失败：' + errorText(failure.message)) })
+  }
+
+  function toggleCache () {
+    if (els.cachePanel === null) return
+    els.cachePanel.hidden = !els.cachePanel.hidden
+    if (els.cachePanel.hidden !== true) loadCache()
+  }
+
   function toggleClosed (id) {
     if (expandedClosed[id] === true) {
       delete expandedClosed[id]
@@ -951,6 +1137,11 @@
   window.addEventListener('visibilitychange', function () {
     if (document.visibilityState === 'visible' && connState !== 'live' && pollTimer === null) startPolling()
   })
+
+  if (els.cacheToggle !== null) els.cacheToggle.addEventListener('click', toggleCache)
+  if (els.cacheClose !== null) els.cacheClose.addEventListener('click', toggleCache)
+  if (els.cacheRefresh !== null) els.cacheRefresh.addEventListener('click', loadCache)
+  if (els.cacheClear !== null) els.cacheClear.addEventListener('click', clearCache)
 
   if (els.build !== null) els.build.textContent = 'build ' + BUILD
   render()

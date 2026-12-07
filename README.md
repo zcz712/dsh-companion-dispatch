@@ -66,11 +66,23 @@
 
 **入向只读的边界**：只读**当前待答复题面里实际引用过**的资产（`assets`），且路径必须是绝对路径、位于**引用它的那条委派**的 `cwd` 子树内；服务端先对根与目标做 `realpath`，再用词法包含判断，符号链接/junction 不能成为出口。扩展名白名单为 png/jpg/jpeg/webp/gif/svg/pdf/txt/md/csv/log/json，且 ≤8 MB；没有待答复条目时，资产路由不提供任何文件。SVG 额外带 `default-src 'none'; ...; sandbox` 的 CSP，不会执行脚本，也不会加载外部资源。
 
-**出向是存档，不是操作**：插件只写 `.companion\outbox` 这一个目录，不执行命令、不改动其他文件。lead 拿到路径后自己读（`read_image` / `read`），所以"评估"和"操作"是分开的。
+**出向是存档，不是操作**：插件只写 `.companion\outbox` 这一个目录，不执行命令、不改动其他文件。lead 拿到路径后自己读（`read_image` / `read`），所以"评估"和"操作"是分开的。页面上的「缓存」可以硬删除这些附件，见下节。
+
+## 缓存附件
+
+页面右上角 **缓存** 打开一个独立面板，管理本插件写入的 outbound 附件：
+
+- **只列文件 + 下载**，不做内联预览；图片/文本/PDF 都通过下载链接取回。
+- 可删除单个文件、删除整条记录、清空所有**已结束**的缓存；进行中的委派受保护，服务端返回 `409 cache-entry-active`。
+- **硬删除**，不可恢复；父 agent 之前收到的附件绝对路径会失效。页面删除会二次确认，清空还需要输入「清空」。
+- **自动清理默认关闭**；当前版本没有后台保留策略，只支持手动删除。
+- 只管理 outbound `.companion/outbox`；入向 assets、任务源码、会话日志都不纳入。
+- 索引在 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`（无 profile 时回退到 Host 工作目录）；启动时会把 Host 工作目录下已有的 `.companion/outbox/<uuid>` 导入一次，未索引的历史目录会显示为「历史缓存（未索引）」。
+- 删除前会校验索引里的 outbox 路径（必须是 `.companion/outbox/<entry id>`）并对文件做 `realpath` 包含判断；不接受客户端传任意路径。
 
 ## 安装
 
-包名 `dsh-companion-dispatch`（MIT，作者 zcz712）。仓库：<https://github.com/zcz712/dsh-companion-dispatch>。两种入口任选：
+包名 `dsh-companion-dispatch` 1.1.0（MIT，作者 zcz712）。仓库：<https://github.com/zcz712/dsh-companion-dispatch>。两种入口任选：
 
 1. **DSH Desktop**：**设置 → 插件 → 添加插件**，选择本目录（或仓库地址），然后在插件列表确认启用。
 2. **命令行/脚本**：用 `plugin_manager` 的 `install_bundle`，`target` 指向本目录的绝对路径或仓库地址；安装结果应为 `application: applied`。
@@ -121,11 +133,28 @@ curl.exe -X POST "$base/forget" `
   -H "content-type: application/json" -d '{\"id\":\"<线程 id>\"}'
 curl.exe -X POST "$base/forget-all" `
   -H "content-type: application/json" -d '{}'
+
+# 缓存：列表 / 下载单个文件
+curl.exe "$base/cache"
+curl.exe -OJ "$base/cache/file?id=<entry id>&file=1-note.txt"
+
+# 缓存：硬删除单个文件或整条记录（confirm 必填）
+curl.exe -X POST "$base/cache/delete" `
+  -H "content-type: application/json" `
+  -d '{\"id\":\"<entry id>\",\"file\":\"1-note.txt\",\"confirm\":\"delete\"}'
+curl.exe -X POST "$base/cache/delete" `
+  -H "content-type: application/json" `
+  -d '{\"id\":\"<entry id>\",\"confirm\":\"delete\"}'
+
+# 缓存：清空所有已结束条目（进行中的会被跳过）
+curl.exe -X POST "$base/cache/clear" `
+  -H "content-type: application/json" `
+  -d '{\"confirm\":\"clear-all\"}'
 ```
 
 端口以当前 GUI 地址为准。**所有改动型请求都是 POST**，必须声明 `application/json`，且 `Origin` 必须属于本应用：`getOrigin()` 本身，或同端口的 loopback 别名（`localhost` / `127.0.0.1` / `[::1]`）。非浏览器客户端可以不带 `Origin`。没有 GET 作答逃生口。
 
-错误码（页面已做中文映射）：`unknown-delegation`、`empty-answer`、`answer-too-long`、`too-many-attachments`、`attachment-too-large`、`attachments-too-large`、`no-working-directory`、`settled-already`（409）、`answer-in-progress`（409）、`json-required`（415）、`foreign-origin`（403）、`thread-still-open`（409）。
+错误码（页面已做中文映射）：`unknown-delegation`、`empty-answer`、`answer-too-long`、`too-many-attachments`、`attachment-too-large`、`attachments-too-large`、`no-working-directory`、`settled-already`（409）、`answer-in-progress`（409）、`json-required`（415）、`foreign-origin`（403）、`thread-still-open`（409）、`confirm-required`（400）、`cache-entry-active`（409）、`cache-entry-missing`/`cache-file-missing`（404）、`cache-path-invalid`、`cache-file-too-large`（413）。
 
 ## 配置
 
@@ -146,7 +175,7 @@ curl.exe -X POST "$base/forget-all" `
 
 ## 安全
 
-仅用于单机可信环境。页面无鉴权：本机进程可读取题面、对话和白名单资产，并可以提交答案；`/state`、`/thread`、`/asset` 是 GET 读接口，不做 Origin 校验（DNS rebinding 页面理论上可读），写接口已要求同源 + JSON。插件不发起外部网络请求。完整边界、数据保留与建议见 [SECURITY.md](SECURITY.md)。
+仅用于单机可信环境。页面无鉴权：本机进程可读取题面、对话、白名单资产和缓存列表，并可以提交答案或删除缓存；`/state`、`/thread`、`/asset`、`/cache`、`/cache/file` 是 GET 读接口，不做 Origin 校验（DNS rebinding 页面理论上可读），写接口（answer/dismiss/forget/cache-delete/cache-clear）已要求同源 + JSON。缓存删除只接受索引中的 entry id/file，并在服务端 `realpath` 校验 `.companion/outbox/<entry id>`；不提供任意路径删除。插件不发起外部网络请求。完整边界、数据保留与建议见 [SECURITY.md](SECURITY.md)。
 
 ## 限制（都是当前实现的确切行为）
 
@@ -155,6 +184,7 @@ curl.exe -X POST "$base/forget-all" `
 - **辅助模型请求不投到页面。** 合成路由只服务子会话的普通对话轮；会话标题、压缩等带 `purpose`/`system` 的辅助请求会立即以 `COMPANION_AUXILIARY_UNSUPPORTED` 失败。这是有意为之：否则 "Generate the session title…" 会变成一张待答卡并顶掉真正的题面。子会话因此不会得到模型生成的标题。
 - **不答复也会结束。** 默认每轮 60 分钟窗口（`answerTimeoutMs` 可调），到期以超时结束并说明"这是时间上限，不是投递失败"，避免把子 agent 树永久挂住。卡片上有倒计时，剩 5 分钟变黄、剩 1 分钟变红；不想答直接点 **放弃** / **结束对话**。
 - **默认答复上限 20000 字符**（`maxAnswerChars` 可调，含附件路径行），请求体上限 24 MiB（附件 base64 会膨胀 4/3）；附件另算（解码后每个 ≤4 MB、合计 ≤8 MB、最多 3 个；一次性委派与对话轮次都支持）。
+- **附件缓存**：页面「缓存」只列 outbound `.companion/outbox` 附件，支持下载、单文件/整条硬删除、清空已结束条目；进行中的委派受保护。自动清理默认关闭，没有后台保留策略。索引位于 `%DSH_PROFILE_DIR%\companion-dispatch\cache.json`，启动时只导入 Host 工作目录下已有的 outbox；其他 cwd 的旧 outbox 不会自动发现。
 - **页面与接口都挂在 `ctx.webServer` 上。** `companion` provider（以及因此出现的 `consult` 工具）只在 Web 载体存在时注册；headless profile 里没有 `consult`，`consult_thread` 的工具行虽在，但首次模型调用会立即以「没有应答面」失败，不会等一小时。桌面版与 Web 版都带这个服务。
 - **关闭插件**（或删除 bundle）会移除 `consult` 工具与 `companion` provider，并**结算所有待答条目**（一次性与对话轮次），父 agent 会立刻收到明确的终止说明。应用重启不会恢复内存中的待答条目：重启前已发出的委派不会再收到完成通知。
 
@@ -162,12 +192,13 @@ curl.exe -X POST "$base/forget-all" `
 
 | 文件 | 作用 |
 |---|---|
-| `index.js` | Host 半：`companion` provider、合成模型路由 `companion-thread`、待答复队列、`/companion-dispatch` 路由 |
-| `ui.html` / `ui.js` | 本地收件箱页面：任务卡、对话卡、附件、倒计时 |
+| `index.js` | Host 半：`companion` provider、合成模型路由 `companion-thread`、待答复队列、缓存路由、`/companion-dispatch` 路由 |
+| `lib/cache.js` | 附件缓存索引 + 列表/下载/硬删除/旧目录导入 |
+| `ui.html` / `ui.js` | 本地收件箱页面：任务卡、对话卡、附件、倒计时、缓存面板 |
 | `cordis.patch.yml` | 三行插入：本插件 + `consult`（外置）+ `consult_thread`（spawn + 合成路由） |
-| `test/pure.test.js` / `test/host.test.js` | `node:test` 纯函数测试 + 路由/资产/作答/线程/headless 集成测试 |
+| `test/pure.test.js` / `test/cache.test.js` / `test/host.test.js` | 纯函数 + 缓存索引 + 路由/资产/作答/线程/headless 集成测试 |
 | `package.json` | 插件清单；`npm test` 运行上面的测试 |
-| `LICENSE` / `SECURITY.md` | MIT 许可证 / 安全模型与数据边界 |
+| `LICENSE` / `SECURITY.md` / `CHANGELOG.md` | MIT 许可证 / 安全模型与数据边界 / 版本记录 |
 | `docs/` | 插件详情页：`DETAIL.md` / `DETAIL.zh.md` + `preview.svg` |
 | `locale/*.json` | 插件页标题与说明 |
 | `icon.svg` | 插件图标 |
@@ -186,8 +217,9 @@ curl.exe -X POST "$base/forget-all" `
 - **HTTP 面**：`/` 返回 200 且带 `frame-ancestors 'none'`、`X-Frame-Options: DENY`、`referrer-policy`；`/companion-dispatch` 308 到带斜杠地址；`GET /answer` 405；非 JSON POST 415；异源 POST 403；`Origin: http://localhost:58800` 的 POST 不再 403；SSE 首帧 `retry: 2000` + 完整快照。
 - **干净安装**：删除旧路径的临时 junction 后，profile 仍解析到 `projects/companion-plugin/agent`，`/state` 与 `/` 仍返回 200（插件从新路径加载）。
 - **配置**：临时把 `answerTimeoutMs` 设为 `600000`，`/state` 的 `expiresAt - createdAt` 实测 `600000`；恢复默认后实测 `3600000`。`maxAnswerChars` 由单测覆盖。
-- **打包**：`npm pack --dry-run` → 16 个文件、约 44.4 kB，包含 `LICENSE`、`SECURITY.md`、`test/` 和 `docs/`。
+- **打包**：`npm pack --dry-run` → 19 个文件、约 55.5 kB，包含 `LICENSE`、`SECURITY.md`、`CHANGELOG.md`、`lib/`、`test/` 和 `docs/`。
 - **详情页资源**：`meta.detail` 指向 `docs/DETAIL.md` / `docs/DETAIL.zh.md`，图片 `docs/preview.svg` 为 640×300、无 `<text>`/脚本/外部资源；路径与打包清单已核对，浏览器渲染未验证。
-- **单元测试**：`npm test` → 20 通过、1 跳过（14 个纯函数 + 7 个路由/宿主集成；POSIX 路径分支在 Windows 上跳过）。
+- **缓存**：`test/cache.test.js` 覆盖索引持久化、单文件/整条删除、清空跳过活动条目、旧 outbox 导入、路径穿越/越界索引拒绝；`test/host.test.js` 覆盖 `/cache` 列表、下载 `content-disposition`、`confirm-required`、活动条目 409、删除和清空。页面缓存面板的浏览器视觉未验证。
+- **单元测试**：`npm test` → 29 通过、1 跳过（14 纯函数 + 6 缓存索引 + 10 路由/宿主集成；POSIX 路径分支在 Windows 上跳过）。
 
 未验证：浏览器渲染/倒计时颜色/SSE 断线重连/`answer-in-progress` 并发竞争/应用重启后的待答条目恢复。页面交互已由用户手测，但未形成自动化记录。
